@@ -7,7 +7,7 @@ export const TAB_GROUPS = [
     label: "control",
     tabs: ["overview", "channels", "instances", "sessions", "usage", "cron"],
   },
-  { label: "agent", tabs: ["agents", "skills", "nodes", "dreams"] },
+  { label: "agent", tabs: ["character", "agents", "skills", "nodes", "dreams"] },
   {
     label: "settings",
     tabs: [
@@ -24,6 +24,7 @@ export const TAB_GROUPS = [
 ] as const;
 
 export type Tab =
+  | "character"
   | "agents"
   | "overview"
   | "channels"
@@ -45,6 +46,7 @@ export type Tab =
   | "dreams";
 
 const TAB_PATHS: Record<Tab, string> = {
+  character: "/character",
   agents: "/agents",
   overview: "/overview",
   channels: "/channels",
@@ -149,6 +151,8 @@ export function inferBasePathFromPathname(pathname: string): string {
 
 export function iconForTab(tab: Tab): IconName {
   switch (tab) {
+    case "character":
+      return "lobster";
     case "agents":
       return "folder";
     case "chat":

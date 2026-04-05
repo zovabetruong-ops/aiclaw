@@ -13,7 +13,12 @@ import {
   switchChatSession,
 } from "./app-render.helpers.ts";
 import type { AppViewState } from "./app-view-state.ts";
-import { loadAgentFileContent, loadAgentFiles, saveAgentFile } from "./controllers/agent-files.ts";
+import {
+  loadAgentFileContent,
+  loadAgentFiles,
+  openAgentFileInAgentsPanel,
+  saveAgentFile,
+} from "./controllers/agent-files.ts";
 import { loadAgentIdentities, loadAgentIdentity } from "./controllers/agent-identity.ts";
 import { loadAgentSkills } from "./controllers/agent-skills.ts";
 import {
@@ -25,6 +30,7 @@ import {
   saveAgentsConfig,
 } from "./controllers/agents.ts";
 import { loadChannels } from "./controllers/channels.ts";
+import { promoteCharacterMemoryNote } from "./controllers/character-memory.ts";
 import { loadChatHistory } from "./controllers/chat.ts";
 import {
   applyConfig,
@@ -100,6 +106,18 @@ import {
   parseAgentSessionKey,
   resolveAgentIdFromSessionKey,
 } from "./session-key.ts";
+import { DEFAULT_CHARACTER_COLLABORATION_FLOW } from "./storage.ts";
+import type {
+  CharacterCrewEntry,
+  CharacterCrewRoleId,
+  CharacterCrewSettings,
+  CharacterExecutionSettings,
+  CharacterExecutionStage,
+  CharacterExecutionStageState,
+  CharacterExecutionStatus,
+  CharacterMissionSettings,
+  CharacterWorkspaceSettings,
+} from "./storage.ts";
 import { agentLogoUrl } from "./views/agents-utils.ts";
 import {
   resolveAgentConfig,
@@ -140,6 +158,7 @@ function createLazy<T>(loader: () => Promise<T>): () => T | null {
 }
 
 const lazyAgents = createLazy(() => import("./views/agents.ts"));
+const lazyCharacter = createLazy(() => import("./views/character-shell.ts"));
 const lazyChannels = createLazy(() => import("./views/channels.ts"));
 const lazyCron = createLazy(() => import("./views/cron.ts"));
 const lazyDebug = createLazy(() => import("./views/debug.ts"));
@@ -205,6 +224,484 @@ const CRON_TIMEZONE_SUGGESTIONS = [
   "Europe/Berlin",
   "Asia/Tokyo",
 ];
+
+function patchCharacterCrewSettings(
+  current: CharacterCrewSettings | undefined,
+  roleId: CharacterCrewRoleId,
+  patch: Partial<CharacterCrewEntry>,
+): CharacterCrewSettings {
+  const existing = current?.[roleId] ?? {};
+  const nextEntry = {
+    ...existing,
+    ...patch,
+  };
+  const agentId = nextEntry.agentId?.trim() ?? "";
+  const specialty = nextEntry.specialty?.trim() ?? "";
+  const mission = nextEntry.mission?.trim() ?? "";
+  const roleKit = parseWorkspaceCapabilitiesInput((nextEntry.roleKit ?? []).join("\n"));
+  const next = { ...current };
+  if (!agentId && !specialty && !mission && roleKit.length === 0) {
+    delete next[roleId];
+    return next;
+  }
+  next[roleId] = {
+    ...(agentId ? { agentId } : {}),
+    ...(specialty ? { specialty } : {}),
+    ...(mission ? { mission } : {}),
+    ...(roleKit.length > 0 ? { roleKit } : {}),
+  };
+  return next;
+}
+
+function resetCharacterCrewRole(
+  current: CharacterCrewSettings | undefined,
+  roleId: CharacterCrewRoleId,
+): CharacterCrewSettings {
+  if (!current?.[roleId]) {
+    return current ?? {};
+  }
+  const next = { ...current };
+  delete next[roleId];
+  return next;
+}
+
+function patchCharacterWorkspaceSettings(
+  current: CharacterWorkspaceSettings | undefined,
+  patch: Partial<CharacterWorkspaceSettings>,
+): CharacterWorkspaceSettings {
+  const next = {
+    ...current,
+    ...patch,
+  };
+  const objective = next.objective?.trim() ?? "";
+  const sharedMemoryPolicy = next.sharedMemoryPolicy?.trim() ?? "";
+  const sharedCapabilities = (next.sharedCapabilities ?? []).map((entry) => entry.trim());
+  const handoffProtocol = next.handoffProtocol?.trim() ?? "";
+  const collaborationFlow = next.collaborationFlow ?? [];
+  return {
+    ...(objective ? { objective } : {}),
+    ...(sharedMemoryPolicy ? { sharedMemoryPolicy } : {}),
+    ...(sharedCapabilities.length > 0 ? { sharedCapabilities } : {}),
+    ...(handoffProtocol ? { handoffProtocol } : {}),
+    ...(collaborationFlow.length > 0 ? { collaborationFlow } : {}),
+  };
+}
+
+function parseWorkspaceCapabilitiesInput(value: string): string[] {
+  const seen = new Set<string>();
+  const output: string[] = [];
+  for (const raw of value.split(/\n|,/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    output.push(trimmed);
+  }
+  return output;
+}
+
+function moveCharacterCollaborationRole(
+  current: CharacterWorkspaceSettings | undefined,
+  roleId: CharacterCrewRoleId,
+  direction: "up" | "down",
+): CharacterWorkspaceSettings {
+  const flow = [
+    ...(current?.collaborationFlow?.length
+      ? current.collaborationFlow
+      : DEFAULT_CHARACTER_COLLABORATION_FLOW),
+  ];
+  const index = flow.indexOf(roleId);
+  if (index < 0) {
+    return current ?? {};
+  }
+  const swapIndex = direction === "up" ? index - 1 : index + 1;
+  if (swapIndex < 0 || swapIndex >= flow.length) {
+    return current ?? {};
+  }
+  [flow[index], flow[swapIndex]] = [flow[swapIndex], flow[index]];
+  return patchCharacterWorkspaceSettings(current, { collaborationFlow: flow });
+}
+
+function resetCharacterCollaborationFlow(
+  current: CharacterWorkspaceSettings | undefined,
+): CharacterWorkspaceSettings {
+  if (!current) {
+    return {};
+  }
+  const next = { ...current };
+  delete next.collaborationFlow;
+  return next;
+}
+
+function patchCharacterMissionSettings(
+  current: CharacterMissionSettings | undefined,
+  patch: Partial<CharacterMissionSettings>,
+): CharacterMissionSettings {
+  const next = {
+    ...current,
+    ...patch,
+  };
+  const brief = next.brief?.trim() ?? "";
+  const successCriteria = next.successCriteria?.trim() ?? "";
+  const leadRole = next.leadRole;
+  return {
+    ...(brief ? { brief } : {}),
+    ...(successCriteria ? { successCriteria } : {}),
+    ...(leadRole ? { leadRole } : {}),
+  };
+}
+
+function touchCharacterExecutionStage(
+  stage: CharacterExecutionStage,
+  patch: Partial<CharacterExecutionStage>,
+  timestamp: number,
+): CharacterExecutionStage {
+  const noteValue = patch.note ?? stage.note;
+  const note = noteValue?.trim() ?? "";
+  return {
+    ...stage,
+    ...patch,
+    ...(note ? { note } : {}),
+    updatedAt: timestamp,
+  };
+}
+
+function normalizeCharacterExecutionRunStages(
+  stages: CharacterExecutionStage[],
+): CharacterExecutionStage[] {
+  let activeSeen = false;
+  const hasBlocked = stages.some((stage) => stage.state === "blocked");
+  const nextStages = stages.map((stage) => {
+    if (stage.state !== "active") {
+      return stage;
+    }
+    if (activeSeen) {
+      return { ...stage, state: "pending" as CharacterExecutionStageState };
+    }
+    activeSeen = true;
+    return stage;
+  });
+  if (hasBlocked || activeSeen) {
+    return nextStages;
+  }
+  const pendingIndex = nextStages.findIndex((stage) => stage.state === "pending");
+  if (pendingIndex < 0) {
+    return nextStages;
+  }
+  const withActive = nextStages.slice();
+  withActive[pendingIndex] = {
+    ...withActive[pendingIndex],
+    state: "active",
+  };
+  return withActive;
+}
+
+function resolveCharacterExecutionStatus(
+  stages: CharacterExecutionStage[],
+): CharacterExecutionStatus {
+  if (stages.length > 0 && stages.every((stage) => stage.state === "done")) {
+    return "completed";
+  }
+  if (stages.some((stage) => stage.state === "blocked")) {
+    return "blocked";
+  }
+  return "running";
+}
+
+function buildCharacterExecutionRun(params: {
+  mission: CharacterMissionSettings | undefined;
+  workspace: CharacterWorkspaceSettings | undefined;
+  sessionKey: string;
+  leadRole: CharacterCrewRoleId;
+  leadAgentId: string;
+}): CharacterExecutionSettings {
+  const now = Date.now();
+  const stages: CharacterExecutionStage[] = resolveCharacterWorkspaceFlow(params.workspace).map(
+    (roleId, index) => ({
+      roleId,
+      state: index === 0 ? "active" : "pending",
+      updatedAt: now,
+    }),
+  );
+  return {
+    missionTitle: params.mission?.brief?.trim() ?? "",
+    ...(params.mission?.successCriteria?.trim()
+      ? { successCriteria: params.mission.successCriteria.trim() }
+      : {}),
+    sessionKey: params.sessionKey,
+    leadRole: params.leadRole,
+    leadAgentId: params.leadAgentId,
+    status: "running",
+    startedAt: now,
+    updatedAt: now,
+    lastActivityAt: now,
+    latestSignal: "Mission dispatched. Waiting for the first live session reply.",
+    assistantTurnsObserved: 0,
+    toolCallsObserved: 0,
+    stages,
+  };
+}
+
+function patchCharacterExecutionStageState(
+  current: CharacterExecutionSettings | undefined,
+  roleId: CharacterCrewRoleId,
+  state: Exclude<CharacterExecutionStageState, "pending">,
+): CharacterExecutionSettings {
+  const stages = current?.stages ?? [];
+  if (stages.length === 0) {
+    return current ?? {};
+  }
+  const timestamp = Date.now();
+  const nextStages = normalizeCharacterExecutionRunStages(
+    stages.map((stage) => {
+      if (stage.roleId === roleId) {
+        return touchCharacterExecutionStage(stage, { state }, timestamp);
+      }
+      if ((state === "active" || state === "blocked") && stage.state === "active") {
+        return touchCharacterExecutionStage(stage, { state: "pending" }, timestamp);
+      }
+      return stage;
+    }),
+  );
+  return {
+    ...current,
+    status: resolveCharacterExecutionStatus(nextStages),
+    updatedAt: timestamp,
+    stages: nextStages,
+  };
+}
+
+function patchCharacterExecutionStageNote(
+  current: CharacterExecutionSettings | undefined,
+  roleId: CharacterCrewRoleId,
+  value: string,
+): CharacterExecutionSettings {
+  const stages = current?.stages ?? [];
+  if (stages.length === 0) {
+    return current ?? {};
+  }
+  const timestamp = Date.now();
+  return {
+    ...current,
+    updatedAt: timestamp,
+    stages: stages.map((stage) =>
+      stage.roleId === roleId
+        ? touchCharacterExecutionStage(stage, { note: value }, timestamp)
+        : stage,
+    ),
+  };
+}
+
+function advanceCharacterExecution(
+  current: CharacterExecutionSettings | undefined,
+): CharacterExecutionSettings {
+  const stages = current?.stages ?? [];
+  if (stages.length === 0 || stages.some((stage) => stage.state === "blocked")) {
+    return current ?? {};
+  }
+  const timestamp = Date.now();
+  const activeIndex = stages.findIndex((stage) => stage.state === "active");
+  const pendingIndex = stages.findIndex((stage) => stage.state === "pending");
+
+  if (activeIndex < 0 && pendingIndex < 0) {
+    return {
+      ...current,
+      status: resolveCharacterExecutionStatus(stages),
+      updatedAt: timestamp,
+    };
+  }
+
+  const nextStages = stages.map((stage, index) => {
+    if (activeIndex >= 0 && index === activeIndex) {
+      return touchCharacterExecutionStage(stage, { state: "done" }, timestamp);
+    }
+    if (activeIndex < 0 && index === pendingIndex) {
+      return touchCharacterExecutionStage(stage, { state: "active" }, timestamp);
+    }
+    return stage;
+  });
+
+  if (activeIndex >= 0) {
+    const nextPendingIndex = nextStages.findIndex((stage) => stage.state === "pending");
+    if (nextPendingIndex >= 0) {
+      nextStages[nextPendingIndex] = touchCharacterExecutionStage(
+        nextStages[nextPendingIndex],
+        { state: "active" },
+        timestamp,
+      );
+    }
+  }
+
+  const normalizedStages = normalizeCharacterExecutionRunStages(nextStages);
+  return {
+    ...current,
+    status: resolveCharacterExecutionStatus(normalizedStages),
+    updatedAt: timestamp,
+    stages: normalizedStages,
+  };
+}
+
+const CHARACTER_ROLE_LABELS: Record<CharacterCrewRoleId, string> = {
+  planner: "Planner",
+  archivist: "Archivist",
+  scout: "Scout",
+  forge: "Forge",
+  verifier: "Verifier",
+};
+
+const CHARACTER_ROLE_DEFAULT_DUTIES: Record<CharacterCrewRoleId, string> = {
+  planner: "Split the mission into a concrete execution sequence and decide ownership boundaries.",
+  archivist: "Capture stable outcomes and promote reusable findings into shared memory.",
+  scout: "Collect outside signals, environment context, and missing facts before execution.",
+  forge: "Produce the main implementation, tool usage, and concrete output.",
+  verifier: "Review risk, verify results, and block unsafe or incomplete delivery.",
+};
+
+function resolveCharacterWorkspaceFlow(
+  workspace: CharacterWorkspaceSettings | undefined,
+): CharacterCrewRoleId[] {
+  const baseFlow = workspace?.collaborationFlow?.length
+    ? workspace.collaborationFlow
+    : [...DEFAULT_CHARACTER_COLLABORATION_FLOW];
+  const seen = new Set<CharacterCrewRoleId>(baseFlow);
+  const allRoles = Object.keys(CHARACTER_ROLE_LABELS) as CharacterCrewRoleId[];
+  const missing = allRoles.filter((roleId) => !seen.has(roleId));
+  return [...baseFlow, ...missing];
+}
+
+function resolveCharacterMissionLeadRole(
+  mission: CharacterMissionSettings | undefined,
+  workspace: CharacterWorkspaceSettings | undefined,
+): CharacterCrewRoleId {
+  if (mission?.leadRole && mission.leadRole !== "auto") {
+    return mission.leadRole;
+  }
+  return resolveCharacterWorkspaceFlow(workspace)[0] ?? "planner";
+}
+
+function buildCharacterMissionDispatchMessage(params: {
+  mission: CharacterMissionSettings | undefined;
+  workspace: CharacterWorkspaceSettings | undefined;
+  crew: CharacterCrewSettings | undefined;
+  mainAgentId: string;
+}): string {
+  const brief = params.mission?.brief?.trim() ?? "";
+  const successCriteria = params.mission?.successCriteria?.trim() ?? "";
+  const leadRole = resolveCharacterMissionLeadRole(params.mission, params.workspace);
+  const flow = resolveCharacterWorkspaceFlow(params.workspace);
+  const sharedCapabilities =
+    params.workspace?.sharedCapabilities?.length && params.workspace.sharedCapabilities.length > 0
+      ? params.workspace.sharedCapabilities.join(", ")
+      : "Memory core, session routing, world channels, wake scheduler";
+
+  const flowLines = flow.map((roleId, index) => {
+    const roleConfig = params.crew?.[roleId];
+    const agentId = roleConfig?.agentId?.trim() || params.mainAgentId;
+    const specialty = roleConfig?.specialty?.trim();
+    const mission = roleConfig?.mission?.trim() || CHARACTER_ROLE_DEFAULT_DUTIES[roleId];
+    const roleKit = roleConfig?.roleKit?.length ? roleConfig.roleKit.join(", ") : null;
+    return [
+      `${index + 1}. ${CHARACTER_ROLE_LABELS[roleId]} [agent:${agentId}]`,
+      `Role duty: ${mission}`,
+      roleKit ? `Role kit: ${roleKit}` : null,
+      specialty ? `Distinct capability: ${specialty}` : null,
+    ]
+      .filter(Boolean)
+      .join(" — ");
+  });
+
+  return [
+    "Lobster Crew Mission Dispatch",
+    "",
+    `Mission brief: ${brief}`,
+    successCriteria ? `Success criteria: ${successCriteria}` : null,
+    params.workspace?.objective ? `Workspace objective: ${params.workspace.objective}` : null,
+    params.workspace?.sharedMemoryPolicy
+      ? `Shared memory policy: ${params.workspace.sharedMemoryPolicy}`
+      : null,
+    `Shared capability frame: ${sharedCapabilities}`,
+    params.workspace?.handoffProtocol
+      ? `Handoff protocol: ${params.workspace.handoffProtocol}`
+      : null,
+    `Lead role: ${CHARACTER_ROLE_LABELS[leadRole]}`,
+    "",
+    "Dispatch chain:",
+    ...flowLines,
+    "",
+    "Execution request:",
+    "Lead this mission using the crew chain above. Surface stage handoffs explicitly, use the shared capability frame, and finish with a concise verification summary plus memory-worthy takeaways.",
+    "",
+    "Crew telemetry protocol:",
+    "Append plain-text telemetry lines near the end of every substantial update so the shell can track the run.",
+    "Use exact role ids from this set: planner, scout, forge, verifier, archivist.",
+    "Required format:",
+    "LOBSTER_STAGE <roleId> <pending|active|done|blocked> :: <short note>",
+    "Optional format:",
+    "LOBSTER_STATUS <running|completed|blocked> :: <short note>",
+    "LOBSTER_MEMORY :: <memory-worthy takeaway>",
+    "When handing off, emit the role that just finished and the next role that becomes active.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+async function dispatchCharacterMission(
+  state: AppViewState,
+  mode: "draft" | "send",
+): Promise<void> {
+  const mission = state.settings.characterMission;
+  const brief = mission?.brief?.trim() ?? "";
+  if (!brief) {
+    state.lastError = "Mission brief is empty. Add a task before dispatching.";
+    return;
+  }
+
+  const mainAgentId =
+    state.assistantAgentId?.trim() ||
+    state.agentsList?.defaultId ||
+    state.agentsList?.agents[0]?.id ||
+    "main";
+  const leadRole = resolveCharacterMissionLeadRole(
+    state.settings.characterMission,
+    state.settings.characterWorkspace,
+  );
+  const leadAgentId = state.settings.characterCrew?.[leadRole]?.agentId?.trim() || mainAgentId;
+  const sessionKey = buildAgentMainSessionKey({ agentId: leadAgentId });
+  const execution = buildCharacterExecutionRun({
+    mission: state.settings.characterMission,
+    workspace: state.settings.characterWorkspace,
+    sessionKey,
+    leadRole,
+    leadAgentId,
+  });
+  const message = buildCharacterMissionDispatchMessage({
+    mission: state.settings.characterMission,
+    workspace: state.settings.characterWorkspace,
+    crew: state.settings.characterCrew,
+    mainAgentId,
+  });
+
+  state.applySettings({
+    ...state.settings,
+    characterExecution: execution,
+  });
+
+  if (state.sessionKey !== sessionKey) {
+    switchChatSession(state, sessionKey);
+  }
+  state.chatMessage = message;
+  state.lastError = null;
+  state.setTab("chat");
+
+  if (mode === "send") {
+    await state.handleSendChat(message);
+  }
+}
 
 function isHttpUrl(value: string): boolean {
   return /^https?:\/\//i.test(value.trim());
@@ -776,6 +1273,175 @@ export function renderApp(state: AppViewState) {
               onNavigate: (tab) => state.setTab(tab as import("./navigation.ts").Tab),
               onRefreshLogs: () => state.loadOverview(),
             })
+          : nothing}
+        ${state.tab === "character"
+          ? lazyRender(lazyCharacter, (m) =>
+              m.renderCharacterShell({
+                connected: state.connected,
+                hello: state.hello,
+                assistantName: state.assistantName,
+                assistantAgentId: state.assistantAgentId,
+                lastError: state.lastError,
+                agentsList: state.agentsList,
+                agentIdentityById: state.agentIdentityById,
+                channelsSnapshot: state.channelsSnapshot,
+                presenceEntries: state.presenceEntries,
+                nodes: state.nodes,
+                sessionsResult: state.sessionsResult,
+                cronJobs: state.cronJobs,
+                cronStatus: state.cronStatus,
+                skillsReport: state.skillsReport,
+                dreamingStatus: state.dreamingStatus,
+                characterMemoryLoading: state.characterMemoryLoading,
+                characterMemoryError: state.characterMemoryError,
+                characterMemorySnapshot: state.characterMemorySnapshot,
+                attentionItems: state.attentionItems,
+                chatSending: state.chatSending,
+                configSaving: state.configSaving,
+                agentFileSaving: state.agentFileSaving,
+                execApprovalBusy: state.execApprovalBusy,
+                crewAssignments: state.settings.characterCrew ?? {},
+                workspaceSettings: state.settings.characterWorkspace ?? {},
+                missionSettings: state.settings.characterMission ?? {},
+                executionSettings: state.settings.characterExecution ?? {},
+                onNavigate: (tab) => state.setTab(tab),
+                onRefresh: () => state.loadCharacterShell(),
+                onCrewAssign: (roleId, agentId) =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterCrew: patchCharacterCrewSettings(
+                      state.settings.characterCrew,
+                      roleId,
+                      { agentId },
+                    ),
+                  }),
+                onCrewEdit: (roleId, field, value) =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterCrew: patchCharacterCrewSettings(
+                      state.settings.characterCrew,
+                      roleId,
+                      field === "specialty"
+                        ? { specialty: value }
+                        : field === "roleKit"
+                          ? { roleKit: parseWorkspaceCapabilitiesInput(value) }
+                          : { mission: value },
+                    ),
+                  }),
+                onCrewReset: (roleId) =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterCrew: resetCharacterCrewRole(state.settings.characterCrew, roleId),
+                  }),
+                onWorkspaceEdit: (field, value) =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterWorkspace: patchCharacterWorkspaceSettings(
+                      state.settings.characterWorkspace,
+                      field === "objective"
+                        ? { objective: value }
+                        : field === "sharedMemoryPolicy"
+                          ? { sharedMemoryPolicy: value }
+                          : { handoffProtocol: value },
+                    ),
+                  }),
+                onWorkspaceCapabilitiesChange: (value) =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterWorkspace: patchCharacterWorkspaceSettings(
+                      state.settings.characterWorkspace,
+                      { sharedCapabilities: parseWorkspaceCapabilitiesInput(value) },
+                    ),
+                  }),
+                onWorkspaceFlowMove: (roleId, direction) =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterWorkspace: moveCharacterCollaborationRole(
+                      state.settings.characterWorkspace,
+                      roleId,
+                      direction,
+                    ),
+                  }),
+                onWorkspaceFlowReset: () =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterWorkspace: resetCharacterCollaborationFlow(
+                      state.settings.characterWorkspace,
+                    ),
+                  }),
+                onMissionEdit: (field, value) =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterMission: patchCharacterMissionSettings(
+                      state.settings.characterMission,
+                      field === "brief" ? { brief: value } : { successCriteria: value },
+                    ),
+                  }),
+                onMissionLeadRoleChange: (value) =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterMission: patchCharacterMissionSettings(
+                      state.settings.characterMission,
+                      { leadRole: value },
+                    ),
+                  }),
+                onMissionDispatch: (mode) => void dispatchCharacterMission(state, mode),
+                onPromoteMemory: (agentId, note) =>
+                  void promoteCharacterMemoryNote(state, agentId, note),
+                onOpenMemoryFile: (agentId, name) => {
+                  void openAgentFileInAgentsPanel(state, agentId, name);
+                },
+                onExecutionAdvance: () =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterExecution: advanceCharacterExecution(
+                      state.settings.characterExecution,
+                    ),
+                  }),
+                onExecutionStageStateChange: (roleId, nextState) =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterExecution: patchCharacterExecutionStageState(
+                      state.settings.characterExecution,
+                      roleId,
+                      nextState,
+                    ),
+                  }),
+                onExecutionStageNoteChange: (roleId, value) =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterExecution: patchCharacterExecutionStageNote(
+                      state.settings.characterExecution,
+                      roleId,
+                      value,
+                    ),
+                  }),
+                onExecutionOpenChat: () => {
+                  const sessionKey = state.settings.characterExecution?.sessionKey?.trim();
+                  if (!sessionKey) {
+                    return;
+                  }
+                  if (state.sessionKey !== sessionKey) {
+                    switchChatSession(state, sessionKey);
+                  }
+                  state.setTab("chat");
+                },
+                onExecutionClear: () =>
+                  state.applySettings({
+                    ...state.settings,
+                    characterExecution: {},
+                  }),
+                onOpenCrewSession: (sessionKey) => {
+                  if (!sessionKey.trim()) {
+                    return;
+                  }
+                  if (state.sessionKey !== sessionKey) {
+                    switchChatSession(state, sessionKey);
+                  }
+                  state.setTab("chat");
+                },
+              }),
+            )
           : nothing}
         ${state.tab === "channels"
           ? lazyRender(lazyChannels, (m) =>

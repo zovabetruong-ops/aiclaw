@@ -13,6 +13,7 @@ import { loadAgentIdentities, loadAgentIdentity } from "./controllers/agent-iden
 import { loadAgentSkills } from "./controllers/agent-skills.ts";
 import { loadAgents } from "./controllers/agents.ts";
 import { loadChannels } from "./controllers/channels.ts";
+import { loadCharacterMemory } from "./controllers/character-memory.ts";
 import { loadConfig, loadConfigSchema } from "./controllers/config.ts";
 import { loadCronJobs, loadCronRuns, loadCronStatus } from "./controllers/cron.ts";
 import { loadDebug } from "./controllers/debug.ts";
@@ -33,7 +34,14 @@ import {
   tabFromPath,
   type Tab,
 } from "./navigation.ts";
-import { saveSettings, type UiSettings } from "./storage.ts";
+import {
+  normalizeCharacterCrewSettings,
+  normalizeCharacterExecutionSettings,
+  normalizeCharacterMissionSettings,
+  normalizeCharacterWorkspaceSettings,
+  saveSettings,
+  type UiSettings,
+} from "./storage.ts";
 import { startThemeTransition, type ThemeTransitionContext } from "./theme-transition.ts";
 import { resolveTheme, type ResolvedTheme, type ThemeMode, type ThemeName } from "./theme.ts";
 import type { AgentsListResult, AttentionItem } from "./types.ts";
@@ -70,6 +78,10 @@ export function applySettings(host: SettingsHost, next: UiSettings) {
   const normalized = {
     ...next,
     lastActiveSessionKey: next.lastActiveSessionKey?.trim() || next.sessionKey.trim() || "main",
+    characterCrew: normalizeCharacterCrewSettings(next.characterCrew),
+    characterWorkspace: normalizeCharacterWorkspaceSettings(next.characterWorkspace),
+    characterMission: normalizeCharacterMissionSettings(next.characterMission),
+    characterExecution: normalizeCharacterExecutionSettings(next.characterExecution),
   };
   host.settings = normalized;
   saveSettings(normalized);
@@ -220,6 +232,9 @@ export function setThemeMode(
 }
 
 export async function refreshActiveTab(host: SettingsHost) {
+  if (host.tab === "character") {
+    await loadCharacterShell(host);
+  }
   if (host.tab === "overview") {
     await loadOverview(host);
   }
@@ -522,6 +537,31 @@ export async function loadOverview(host: SettingsHost) {
     loadOverviewLogs(app),
   ]);
   buildAttentionItems(app);
+}
+
+export async function loadCharacterShell(host: SettingsHost) {
+  const app = host as unknown as OpenClawApp;
+  await Promise.allSettled([
+    loadOverview(host),
+    loadAgents(app),
+    loadConfig(app),
+    loadNodes(app),
+    loadDreamingStatus(app),
+  ]);
+  const agentIds = host.agentsList?.agents?.map((entry) => entry.id) ?? [];
+  if (agentIds.length > 0) {
+    await loadAgentIdentities(app, agentIds);
+  }
+  const mainAgentId =
+    app.assistantAgentId || host.agentsList?.defaultId || host.agentsList?.agents?.[0]?.id || "";
+  const supportAgentIds = (host.agentsList?.agents ?? [])
+    .map((entry) => entry.id)
+    .filter((agentId) => agentId && agentId !== mainAgentId)
+    .slice(0, 5);
+  const pinnedCrewAgentIds = Object.values(host.settings.characterCrew ?? {})
+    .map((entry) => entry.agentId?.trim() ?? "")
+    .filter(Boolean);
+  await loadCharacterMemory(app, [mainAgentId, ...supportAgentIds, ...pinnedCrewAgentIds]);
 }
 
 export function hasOperatorReadAccess(

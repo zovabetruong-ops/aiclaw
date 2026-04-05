@@ -437,4 +437,300 @@ describe("loadSettings default gateway URL derivation", () => {
       lastActiveSessionKey: "agent:current:main",
     });
   });
+
+  it("persists crew bindings for the character shell", async () => {
+    setTestLocation({
+      protocol: "https:",
+      host: "gateway.example:8443",
+      pathname: "/",
+    });
+
+    const gwUrl = expectedGatewayUrl("");
+    saveSettings({
+      gatewayUrl: gwUrl,
+      token: "",
+      sessionKey: "main",
+      lastActiveSessionKey: "main",
+      theme: "claw",
+      themeMode: "system",
+      chatFocusMode: false,
+      chatShowThinking: true,
+      chatShowToolCalls: true,
+      splitRatio: 0.6,
+      navCollapsed: false,
+      navWidth: 220,
+      navGroupsCollapsed: {},
+      borderRadius: 50,
+      characterCrew: {
+        planner: {
+          agentId: "planner-agent",
+          specialty: " Task breakdown ",
+          roleKit: [" Mission splitting ", " Branch routing ", "mission splitting"],
+          mission: " Owns decomposition and branch ordering ",
+        },
+        forge: {
+          specialty: "MCP loadout",
+        },
+      },
+    });
+
+    expect(loadSettings()).toMatchObject({
+      characterCrew: {
+        planner: {
+          agentId: "planner-agent",
+          specialty: "Task breakdown",
+          roleKit: ["Mission splitting", "Branch routing"],
+          mission: "Owns decomposition and branch ordering",
+        },
+        forge: {
+          specialty: "MCP loadout",
+        },
+      },
+    });
+
+    const scopedKey = `openclaw.control.settings.v1:${gwUrl}`;
+    expect(JSON.parse(localStorage.getItem(scopedKey) ?? "{}")).toMatchObject({
+      characterCrew: {
+        planner: {
+          agentId: "planner-agent",
+          specialty: "Task breakdown",
+          roleKit: ["Mission splitting", "Branch routing"],
+          mission: "Owns decomposition and branch ordering",
+        },
+        forge: {
+          specialty: "MCP loadout",
+        },
+      },
+    });
+  });
+
+  it("persists workspace doctrine for the character shell", async () => {
+    setTestLocation({
+      protocol: "https:",
+      host: "gateway.example:8443",
+      pathname: "/",
+    });
+
+    const gwUrl = expectedGatewayUrl("");
+    saveSettings({
+      gatewayUrl: gwUrl,
+      token: "",
+      sessionKey: "main",
+      lastActiveSessionKey: "main",
+      theme: "claw",
+      themeMode: "system",
+      chatFocusMode: false,
+      chatShowThinking: true,
+      chatShowToolCalls: true,
+      splitRatio: 0.6,
+      navCollapsed: false,
+      navWidth: 220,
+      navGroupsCollapsed: {},
+      borderRadius: 50,
+      characterWorkspace: {
+        objective: " Ship the lobster workspace shell ",
+        sharedMemoryPolicy: " Personal memories promote to shared memory after verification ",
+        sharedCapabilities: [" Session routing ", "MCP loadout", "session routing"],
+        handoffProtocol: " Planner -> Forge -> Verifier -> Archivist ",
+        collaborationFlow: ["planner", "forge", "verifier", "archivist", "planner"],
+      },
+    });
+
+    expect(loadSettings()).toMatchObject({
+      characterWorkspace: {
+        objective: "Ship the lobster workspace shell",
+        sharedMemoryPolicy: "Personal memories promote to shared memory after verification",
+        sharedCapabilities: ["Session routing", "MCP loadout"],
+        handoffProtocol: "Planner -> Forge -> Verifier -> Archivist",
+        collaborationFlow: ["planner", "forge", "verifier", "archivist"],
+      },
+    });
+
+    const scopedKey = `openclaw.control.settings.v1:${gwUrl}`;
+    expect(JSON.parse(localStorage.getItem(scopedKey) ?? "{}")).toMatchObject({
+      characterWorkspace: {
+        objective: "Ship the lobster workspace shell",
+        sharedMemoryPolicy: "Personal memories promote to shared memory after verification",
+        sharedCapabilities: ["Session routing", "MCP loadout"],
+        handoffProtocol: "Planner -> Forge -> Verifier -> Archivist",
+        collaborationFlow: ["planner", "forge", "verifier", "archivist"],
+      },
+    });
+  });
+
+  it("persists mission composer state for the character shell", async () => {
+    setTestLocation({
+      protocol: "https:",
+      host: "gateway.example:8443",
+      pathname: "/",
+    });
+
+    const gwUrl = expectedGatewayUrl("");
+    saveSettings({
+      gatewayUrl: gwUrl,
+      token: "",
+      sessionKey: "main",
+      lastActiveSessionKey: "main",
+      theme: "claw",
+      themeMode: "system",
+      chatFocusMode: false,
+      chatShowThinking: true,
+      chatShowToolCalls: true,
+      splitRatio: 0.6,
+      navCollapsed: false,
+      navWidth: 220,
+      navGroupsCollapsed: {},
+      borderRadius: 50,
+      characterMission: {
+        brief: " Build the lobster mission composer ",
+        successCriteria: " Dispatch a real task into chat ",
+        leadRole: "planner",
+      },
+    });
+
+    expect(loadSettings()).toMatchObject({
+      characterMission: {
+        brief: "Build the lobster mission composer",
+        successCriteria: "Dispatch a real task into chat",
+        leadRole: "planner",
+      },
+    });
+
+    const scopedKey = `openclaw.control.settings.v1:${gwUrl}`;
+    expect(JSON.parse(localStorage.getItem(scopedKey) ?? "{}")).toMatchObject({
+      characterMission: {
+        brief: "Build the lobster mission composer",
+        successCriteria: "Dispatch a real task into chat",
+        leadRole: "planner",
+      },
+    });
+  });
+
+  it("persists execution deck state for the character shell", async () => {
+    setTestLocation({
+      protocol: "https:",
+      host: "gateway.example:8443",
+      pathname: "/",
+    });
+
+    const gwUrl = expectedGatewayUrl("");
+    saveSettings({
+      gatewayUrl: gwUrl,
+      token: "",
+      sessionKey: "main",
+      lastActiveSessionKey: "main",
+      theme: "claw",
+      themeMode: "system",
+      chatFocusMode: false,
+      chatShowThinking: true,
+      chatShowToolCalls: true,
+      splitRatio: 0.6,
+      navCollapsed: false,
+      navWidth: 220,
+      navGroupsCollapsed: {},
+      borderRadius: 50,
+      characterExecution: {
+        missionTitle: " Ship the execution deck ",
+        successCriteria: " Make the stage flow visible ",
+        sessionKey: " agent:planner:main ",
+        leadRole: "planner",
+        leadAgentId: " planner-agent ",
+        status: "running",
+        startedAt: 1712000000000,
+        updatedAt: 1712000005000,
+        lastActivityAt: 1712000006000,
+        latestSignal: " Planner handed off to Forge ",
+        assistantTurnsObserved: 2,
+        toolCallsObserved: 5,
+        stages: [
+          {
+            roleId: "planner",
+            state: "done",
+            note: " Mission framed ",
+            updatedAt: 1712000000000,
+          },
+          {
+            roleId: "forge",
+            state: "active",
+            note: " Building UI shell ",
+            updatedAt: 1712000005000,
+          },
+          {
+            roleId: "forge",
+            state: "blocked",
+            note: "duplicate should be ignored",
+            updatedAt: 1712000006000,
+          },
+          {
+            roleId: "invalid" as never,
+            state: "active",
+            updatedAt: 1712000007000,
+          },
+        ],
+      },
+    });
+
+    expect(loadSettings()).toMatchObject({
+      characterExecution: {
+        missionTitle: "Ship the execution deck",
+        successCriteria: "Make the stage flow visible",
+        sessionKey: "agent:planner:main",
+        leadRole: "planner",
+        leadAgentId: "planner-agent",
+        status: "running",
+        startedAt: 1712000000000,
+        updatedAt: 1712000005000,
+        lastActivityAt: 1712000006000,
+        latestSignal: "Planner handed off to Forge",
+        assistantTurnsObserved: 2,
+        toolCallsObserved: 5,
+        stages: [
+          {
+            roleId: "planner",
+            state: "done",
+            note: "Mission framed",
+            updatedAt: 1712000000000,
+          },
+          {
+            roleId: "forge",
+            state: "active",
+            note: "Building UI shell",
+            updatedAt: 1712000005000,
+          },
+        ],
+      },
+    });
+
+    const scopedKey = `openclaw.control.settings.v1:${gwUrl}`;
+    expect(JSON.parse(localStorage.getItem(scopedKey) ?? "{}")).toMatchObject({
+      characterExecution: {
+        missionTitle: "Ship the execution deck",
+        successCriteria: "Make the stage flow visible",
+        sessionKey: "agent:planner:main",
+        leadRole: "planner",
+        leadAgentId: "planner-agent",
+        status: "running",
+        startedAt: 1712000000000,
+        updatedAt: 1712000005000,
+        lastActivityAt: 1712000006000,
+        latestSignal: "Planner handed off to Forge",
+        assistantTurnsObserved: 2,
+        toolCallsObserved: 5,
+        stages: [
+          {
+            roleId: "planner",
+            state: "done",
+            note: "Mission framed",
+            updatedAt: 1712000000000,
+          },
+          {
+            roleId: "forge",
+            state: "active",
+            note: "Building UI shell",
+            updatedAt: 1712000005000,
+          },
+        ],
+      },
+    });
+  });
 });

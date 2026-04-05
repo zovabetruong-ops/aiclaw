@@ -18,6 +18,12 @@ export type AgentFilesState = {
   agentFileSaving: boolean;
 };
 
+export type AgentFilesNavigationState = AgentFilesState & {
+  agentsSelectedId: string | null;
+  agentsPanel: "overview" | "files" | "tools" | "skills" | "channels" | "cron";
+  setTab: (tab: "agents") => void;
+};
+
 function mergeFileEntry(
   list: AgentsFilesListResult | null,
   entry: AgentFileEntry,
@@ -123,4 +129,22 @@ export async function saveAgentFile(
   } finally {
     state.agentFileSaving = false;
   }
+}
+
+export async function openAgentFileInAgentsPanel(
+  state: AgentFilesNavigationState,
+  agentId: string,
+  name: string,
+) {
+  const trimmedAgentId = agentId.trim();
+  const trimmedName = name.trim();
+  if (!trimmedAgentId || !trimmedName) {
+    return;
+  }
+  state.agentsSelectedId = trimmedAgentId;
+  state.agentsPanel = "files";
+  state.agentFileActive = trimmedName;
+  state.setTab("agents");
+  await loadAgentFiles(state, trimmedAgentId);
+  await loadAgentFileContent(state, trimmedAgentId, trimmedName, { force: true });
 }

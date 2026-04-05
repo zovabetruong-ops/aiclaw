@@ -27,6 +27,7 @@ export const en: TranslationMap = {
     resize: "Resize sidebar",
   },
   tabs: {
+    character: "Character Shell",
     agents: "Agents",
     overview: "Overview",
     channels: "Channels",
@@ -48,6 +49,7 @@ export const en: TranslationMap = {
     dreams: "Dreams",
   },
   subtitles: {
+    character: "Main lobster, crew orbit, memory core, and skill loadout.",
     agents: "Workspaces, tools, identities.",
     overview: "Status, entry points, health.",
     channels: "Channels and settings.",

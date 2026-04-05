@@ -194,17 +194,18 @@ export function connectGateway(host: GatewayHost, options?: ConnectGatewayOption
   host.lastErrorCode = null;
   host.hello = null;
   host.connected = false;
+  // Approval prompts are event-driven and may outlive a socket reconnect, so
+  // keep any still-valid prompts across reconnect attempts instead of wiping
+  // them on every connect cycle.
+  host.execApprovalQueue = pruneExecApprovalQueue(host.execApprovalQueue);
   if (reconnectReason === "seq-gap") {
     // A seq gap means the socket stayed on the same gateway; preserve prompts
     // that only arrived as ephemeral events and clear stale run-scoped indicators.
-    host.execApprovalQueue = pruneExecApprovalQueue(host.execApprovalQueue);
     clearPendingQueueItemsForRun(
       host as unknown as Parameters<typeof clearPendingQueueItemsForRun>[0],
       host.chatRunId ?? undefined,
     );
     shutdownHost.resumeChatQueueAfterReconnect = true;
-  } else {
-    host.execApprovalQueue = [];
   }
   host.execApprovalError = null;
 

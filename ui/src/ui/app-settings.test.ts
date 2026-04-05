@@ -8,9 +8,11 @@ import {
   setTabFromRoute,
   syncThemeWithSettings,
 } from "./app-settings.ts";
+import type { UiSettings } from "./storage.ts";
 import type { ThemeMode, ThemeName } from "./theme.ts";
 
 type Tab =
+  | "character"
   | "agents"
   | "overview"
   | "channels"
@@ -28,25 +30,11 @@ type Tab =
   | "infrastructure"
   | "aiAgents"
   | "debug"
-  | "logs";
+  | "logs"
+  | "dreams";
 
 type SettingsHost = {
-  settings: {
-    gatewayUrl: string;
-    token: string;
-    sessionKey: string;
-    lastActiveSessionKey: string;
-    theme: ThemeName;
-    themeMode: ThemeMode;
-    chatFocusMode: boolean;
-    chatShowThinking: boolean;
-    chatShowToolCalls: boolean;
-    splitRatio: number;
-    navCollapsed: boolean;
-    navWidth: number;
-    navGroupsCollapsed: Record<string, boolean>;
-    borderRadius: number;
-  };
+  settings: UiSettings;
   theme: ThemeName & ThemeMode;
   themeMode: ThemeMode;
   themeResolved: import("./theme.ts").ResolvedTheme;
@@ -215,6 +203,67 @@ describe("setTabFromRoute", () => {
     expect(host.theme).toBe("dash");
     expect(host.themeMode).toBe("light");
     expect(host.themeResolved).toBe("dash-light");
+  });
+
+  it("normalizes character execution settings when applying state", () => {
+    const host = createHost("chat");
+
+    applySettings(host, {
+      ...host.settings,
+      characterExecution: {
+        missionTitle: " Run the lobster crew ",
+        status: "blocked",
+        stages: [
+          {
+            roleId: "planner",
+            state: "active",
+            note: " Hand-off waiting ",
+            updatedAt: 1712000000000,
+          },
+          {
+            roleId: "planner",
+            state: "done",
+            updatedAt: 1712000001000,
+          },
+        ],
+      },
+    });
+
+    expect(host.settings.characterExecution).toEqual({
+      missionTitle: "Run the lobster crew",
+      status: "blocked",
+      stages: [
+        {
+          roleId: "planner",
+          state: "active",
+          note: "Hand-off waiting",
+          updatedAt: 1712000000000,
+        },
+      ],
+    });
+  });
+
+  it("normalizes persisted crew role kits when applying state", () => {
+    const host = createHost("chat");
+
+    applySettings(host, {
+      ...host.settings,
+      characterCrew: {
+        planner: {
+          specialty: " Task breakdown ",
+          mission: " Owns sequencing ",
+          roleKit: [" Mission split ", " Branch routing ", "mission split"],
+        },
+      },
+    });
+
+    expect(host.settings.characterCrew).toEqual({
+      planner: {
+        specialty: "Task breakdown",
+        mission: "Owns sequencing",
+        roleKit: ["Mission split", "Branch routing"],
+      },
+    });
   });
 
   it("applies named system themes on OS preference changes", () => {

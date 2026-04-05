@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   fsAccess: vi.fn(async () => {}),
   fsMkdir: vi.fn(async () => undefined),
   fsAppendFile: vi.fn(async () => {}),
+  fsReaddir: vi.fn(async () => [] as Array<import("node:fs").Dirent<string>>),
   fsReadFile: vi.fn(async () => ""),
   fsStat: vi.fn(async (..._args: unknown[]) => null as import("node:fs").Stats | null),
   fsLstat: vi.fn(async (..._args: unknown[]) => null as import("node:fs").Stats | null),
@@ -71,13 +72,17 @@ vi.mock("../../config/sessions/paths.js", () => ({
   resolveSessionTranscriptsDirForAgent: mocks.resolveSessionTranscriptsDirForAgent,
 }));
 
-vi.mock("../../plugin-sdk/browser-maintenance.js", () => ({
+vi.mock("../../../extensions/browser/runtime-api.js", () => ({
   movePathToTrash: mocks.movePathToTrash,
 }));
 
-vi.mock("../../utils.js", () => ({
-  resolveUserPath: (p: string) => `/resolved${p.startsWith("/") ? "" : "/"}${p}`,
-}));
+vi.mock("../../utils.js", async () => {
+  const actual = await vi.importActual<typeof import("../../utils.js")>("../../utils.js");
+  return {
+    ...actual,
+    resolveUserPath: (p: string) => `/resolved${p.startsWith("/") ? "" : "/"}${p}`,
+  };
+});
 
 vi.mock("../session-utils.js", () => ({
   listAgentsForGateway: mocks.listAgentsForGateway,
@@ -103,6 +108,7 @@ vi.mock("node:fs/promises", async () => {
     access: mocks.fsAccess,
     mkdir: mocks.fsMkdir,
     appendFile: mocks.fsAppendFile,
+    readdir: mocks.fsReaddir,
     readFile: mocks.fsReadFile,
     stat: mocks.fsStat,
     lstat: mocks.fsLstat,
@@ -171,6 +177,18 @@ function makeFileStat(params?: {
   } as unknown as import("node:fs").Stats;
 }
 
+function makeDirent(
+  name: string,
+  kind: "file" | "symlink" | "dir" = "file",
+): import("node:fs").Dirent<string> {
+  return {
+    name,
+    isFile: () => kind === "file",
+    isDirectory: () => kind === "dir",
+    isSymbolicLink: () => kind === "symlink",
+  } as unknown as import("node:fs").Dirent<string>;
+}
+
 function mockWorkspaceStateRead(params: {
   setupCompletedAt?: string;
   errorCode?: string;
@@ -233,6 +251,7 @@ async function expectUnsafeWorkspaceFile(method: "agents.files.get" | "agents.fi
 }
 
 beforeEach(() => {
+  mocks.fsReaddir.mockImplementation(async () => []);
   mocks.fsReadFile.mockImplementation(async () => {
     throw createEnoentError();
   });
@@ -656,6 +675,48 @@ describe("agents.files.list", () => {
     const names = await listAgentFileNames();
     expect(names).toContain("BOOTSTRAP.md");
   });
+
+  it("includes recent memory shard markdown files from memory/", async () => {
+    mocks.fsReaddir.mockResolvedValue([
+      makeDirent("2026-04-03.md"),
+      makeDirent("2026-04-02.md"),
+      makeDirent(".dreams", "dir"),
+      makeDirent("notes.txt"),
+    ]);
+    mocks.fsLstat.mockImplementation(async (targetArg: unknown) => {
+      const target = String(targetArg);
+      if (
+        target === "/workspace/test-agent/memory/2026-04-03.md" ||
+        target === "/workspace/test-agent/memory/2026-04-02.md"
+      ) {
+        return makeFileStat({
+          mtimeMs: target.endsWith("04-03.md") ? 3000 : 2000,
+          ino: target.endsWith("04-03.md") ? 3 : 2,
+        });
+      }
+      throw createEnoentError();
+    });
+    mocks.fsStat.mockImplementation(async (targetArg: unknown) => {
+      const target = String(targetArg);
+      if (
+        target === "/workspace/test-agent/memory/2026-04-03.md" ||
+        target === "/workspace/test-agent/memory/2026-04-02.md"
+      ) {
+        return makeFileStat({
+          mtimeMs: target.endsWith("04-03.md") ? 3000 : 2000,
+          ino: target.endsWith("04-03.md") ? 3 : 2,
+        });
+      }
+      throw createEnoentError();
+    });
+
+    const names = await listAgentFileNames();
+
+    expect(names).toContain("memory/2026-04-03.md");
+    expect(names).toContain("memory/2026-04-02.md");
+    expect(names).not.toContain("memory/.dreams");
+    expect(names).not.toContain("memory/notes.txt");
+  });
 });
 
 describe("agents.files.get/set symlink safety", () => {
@@ -782,4 +843,94 @@ describe("agents.files.get/set symlink safety", () => {
       }
     },
   );
+});
+
+describe("agents.files.get/set memory shards", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.loadConfigReturn = {};
+    mocks.fsMkdir.mockResolvedValue(undefined);
+  });
+
+  it("reads a memory shard markdown file under memory/", async () => {
+    agentsTesting.setDepsForTests({
+      readLocalFileSafely: async () => ({
+        buffer: Buffer.from("# Daily memory\n- durable note"),
+        realPath: "/workspace/test-agent/memory/2026-04-05.md",
+        stat: makeFileStat({ size: 28, mtimeMs: 4000, ino: 4 }),
+      }),
+    });
+    mocks.fsLstat.mockResolvedValue(makeFileStat({ size: 28, mtimeMs: 4000, ino: 4 }));
+    mocks.fsStat.mockResolvedValue(makeFileStat({ size: 28, mtimeMs: 4000, ino: 4 }));
+
+    const { respond, promise } = makeCall("agents.files.get", {
+      agentId: "main",
+      name: "memory/2026-04-05.md",
+    });
+    await promise;
+
+    expect(respond).toHaveBeenCalledWith(
+      true,
+      expect.objectContaining({
+        file: expect.objectContaining({
+          name: "memory/2026-04-05.md",
+          missing: false,
+          content: "# Daily memory\n- durable note",
+        }),
+      }),
+      undefined,
+    );
+  });
+
+  it("writes a memory shard markdown file under memory/", async () => {
+    mocks.fsLstat.mockRejectedValue(createEnoentError());
+    mocks.fsStat.mockRejectedValue(createEnoentError());
+
+    const { respond, promise } = makeCall("agents.files.set", {
+      agentId: "main",
+      name: "memory/2026-04-05.md",
+      content: "# Daily memory\n- promoted note",
+    });
+    await promise;
+
+    expect(mocks.writeFileWithinRoot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        relativePath: "memory/2026-04-05.md",
+      }),
+    );
+    expect(respond).toHaveBeenCalledWith(
+      true,
+      expect.objectContaining({
+        file: expect.objectContaining({
+          name: "memory/2026-04-05.md",
+          missing: false,
+        }),
+      }),
+      undefined,
+    );
+  });
+
+  it("rejects non-markdown or hidden memory shard paths", async () => {
+    const badExtCall = makeCall("agents.files.get", {
+      agentId: "main",
+      name: "memory/2026-04-05.txt",
+    });
+    await badExtCall.promise;
+    expect(badExtCall.respond).toHaveBeenCalledWith(
+      false,
+      undefined,
+      expect.objectContaining({ message: expect.stringContaining("unsupported file") }),
+    );
+
+    const hiddenCall = makeCall("agents.files.get", {
+      agentId: "main",
+      name: "memory/.dreams.md",
+    });
+    await hiddenCall.promise;
+    expect(hiddenCall.respond).toHaveBeenCalledWith(
+      false,
+      undefined,
+      expect.objectContaining({ message: expect.stringContaining("unsupported file") }),
+    );
+  });
 });

@@ -96,8 +96,37 @@ export const __testing = {
 };
 
 const MEMORY_FILE_NAMES = [DEFAULT_MEMORY_FILENAME, DEFAULT_MEMORY_ALT_FILENAME] as const;
+const ALLOWED_TOP_LEVEL_FILE_NAMES = new Set<string>([
+  ...BOOTSTRAP_FILE_NAMES,
+  ...MEMORY_FILE_NAMES,
+]);
+const MEMORY_SHARD_DIRNAME = "memory";
 
-const ALLOWED_FILE_NAMES = new Set<string>([...BOOTSTRAP_FILE_NAMES, ...MEMORY_FILE_NAMES]);
+function normalizeAgentWorkspaceFileName(name: string): string {
+  return name
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^\.\/+/, "");
+}
+
+function isSupportedMemoryShardFileName(name: string): boolean {
+  const normalized = normalizeAgentWorkspaceFileName(name);
+  if (!normalized.startsWith(`${MEMORY_SHARD_DIRNAME}/`)) {
+    return false;
+  }
+  const relative = normalized.slice(MEMORY_SHARD_DIRNAME.length + 1);
+  if (!relative || relative.includes("/")) {
+    return false;
+  }
+  if (relative.startsWith(".") || relative === "." || relative === "..") {
+    return false;
+  }
+  return relative.toLowerCase().endsWith(".md");
+}
+
+function isSupportedAgentWorkspaceFileName(name: string): boolean {
+  return ALLOWED_TOP_LEVEL_FILE_NAMES.has(name) || isSupportedMemoryShardFileName(name);
+}
 
 function resolveAgentWorkspaceFileOrRespondError(
   params: Record<string, unknown>,
@@ -119,10 +148,10 @@ function resolveAgentWorkspaceFileOrRespondError(
     return null;
   }
   const rawName = params.name;
-  const name = (
-    typeof rawName === "string" || typeof rawName === "number" ? String(rawName) : ""
-  ).trim();
-  if (!ALLOWED_FILE_NAMES.has(name)) {
+  const name = normalizeAgentWorkspaceFileName(
+    typeof rawName === "string" || typeof rawName === "number" ? String(rawName) : "",
+  );
+  if (!isSupportedAgentWorkspaceFileName(name)) {
     respond(false, undefined, errorShape(ErrorCodes.INVALID_REQUEST, `unsupported file "${name}"`));
     return null;
   }
@@ -378,6 +407,51 @@ async function listAgentFiles(workspaceDir: string, options?: { hideBootstrap?: 
       });
     }
   }
+
+  const memoryDir = path.join(workspaceDir, MEMORY_SHARD_DIRNAME);
+  let memoryDirEntries: Array<import("node:fs").Dirent<string>> = [];
+  try {
+    memoryDirEntries = await fs.readdir(memoryDir, { withFileTypes: true, encoding: "utf8" });
+  } catch (err) {
+    if (!isNotFoundPathError(err)) {
+      throw err;
+    }
+  }
+  const memoryShardEntries = await Promise.all(
+    memoryDirEntries
+      .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && !entry.name.startsWith("."))
+      .filter((entry) => entry.name.toLowerCase().endsWith(".md"))
+      .map(async (entry) => {
+        const name = `${MEMORY_SHARD_DIRNAME}/${entry.name}`;
+        const resolved = await resolveAgentWorkspaceFilePath({
+          workspaceDir,
+          name,
+          allowMissing: true,
+        });
+        if (resolved.kind !== "ready") {
+          return null;
+        }
+        const meta = await statFileSafely(resolved.ioPath);
+        if (!meta) {
+          return null;
+        }
+        return {
+          name,
+          path: resolved.requestPath,
+          missing: false,
+          size: meta.size,
+          updatedAtMs: meta.updatedAtMs,
+        };
+      }),
+  );
+  files.push(
+    ...memoryShardEntries
+      .filter((entry): entry is NonNullable<(typeof memoryShardEntries)[number]> => entry != null)
+      .toSorted(
+        (left, right) =>
+          (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) || left.name.localeCompare(right.name),
+      ),
+  );
 
   return files;
 }

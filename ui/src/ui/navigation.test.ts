@@ -26,6 +26,7 @@ describe("iconForTab", () => {
   });
 
   it("returns stable icons for known tabs", () => {
+    expect(iconForTab("character")).toBe("lobster");
     expect(iconForTab("chat")).toBe("messageSquare");
     expect(iconForTab("overview")).toBe("barChart");
     expect(iconForTab("channels")).toBe("link");
@@ -56,6 +57,7 @@ describe("titleForTab", () => {
   });
 
   it("returns expected titles", () => {
+    expect(titleForTab("character")).toBe("Character Shell");
     expect(titleForTab("chat")).toBe("Chat");
     expect(titleForTab("overview")).toBe("Overview");
     expect(titleForTab("cron")).toBe("Cron Jobs");
@@ -71,6 +73,7 @@ describe("subtitleForTab", () => {
   });
 
   it("returns descriptive subtitles", () => {
+    expect(subtitleForTab("character")).toContain("crew orbit");
     expect(subtitleForTab("chat")).toContain("quick interventions");
     expect(subtitleForTab("config")).toContain("openclaw.json");
   });
@@ -115,6 +118,7 @@ describe("normalizePath", () => {
 
 describe("pathForTab", () => {
   it("returns correct path without base", () => {
+    expect(pathForTab("character")).toBe("/character");
     expect(pathForTab("chat")).toBe("/chat");
     expect(pathForTab("overview")).toBe("/overview");
   });
@@ -127,6 +131,7 @@ describe("pathForTab", () => {
 
 describe("tabFromPath", () => {
   it("returns tab for valid path", () => {
+    expect(tabFromPath("/character")).toBe("character");
     expect(tabFromPath("/chat")).toBe("chat");
     expect(tabFromPath("/overview")).toBe("overview");
     expect(tabFromPath("/sessions")).toBe("sessions");
@@ -157,6 +162,7 @@ describe("inferBasePathFromPathname", () => {
   });
 
   it("returns empty string for direct tab path", () => {
+    expect(inferBasePathFromPathname("/character")).toBe("");
     expect(inferBasePathFromPathname("/chat")).toBe("");
     expect(inferBasePathFromPathname("/overview")).toBe("");
   });
